@@ -273,15 +273,17 @@ const uint8_t *glyph(char value) {
   }
 }
 
-void drawText(const char *text, int16_t x, int16_t y, const CRGB &color) {
+void drawText(const char *text, int16_t x, int16_t y, const CRGB &color,
+              bool mirrorHorizontal = false) {
+  int16_t wordWidth = static_cast<int16_t>(strlen(text)) * 6 - 1;
   for (uint8_t letter = 0; text[letter]; ++letter) {
     const uint8_t *rows = glyph(text[letter]);
     for (uint8_t row = 0; row < 7; ++row)
       for (uint8_t col = 0; col < 5; ++col)
         if (rows[row] & (0x10 >> col)) {
           int16_t localX = letter * 6 + col;
-          int16_t localY = row;
-          pixel(x + localX, y + localY, color);
+          if (mirrorHorizontal) localX = wordWidth - 1 - localX;
+          pixel(x + localX, y + row, color);
         }
   }
 }
@@ -296,14 +298,14 @@ void animateGreeting(uint32_t tick) {
     pixel(x, 0, bulb); pixel(MATRIX_WIDTH - 1 - x, MATRIX_HEIGHT - 1, bulb);
   }
   // Dim offset layers create a neon halo around the crisp letter cores.
-  drawText("MERRY", 0, 4, CRGB(55, 0, 3));
-  drawText("MERRY", 2, 4, CRGB(55, 0, 3));
-  drawText("MERRY", 1, 3, CRGB(245, 12, 20));
+  drawText("MERRY", 0, 4, CRGB(55, 0, 3), true);
+  drawText("MERRY", 2, 4, CRGB(55, 0, 3), true);
+  drawText("MERRY", 1, 3, CRGB(245, 12, 20), true);
   constexpr int16_t wordWidth = 9 * 6 - 1;
   int16_t x = MATRIX_WIDTH - static_cast<int16_t>((tick / 2) % (MATRIX_WIDTH + wordWidth));
-  drawText("CHRISTMAS", x - 1, 15, CRGB(0, 45, 8));
-  drawText("CHRISTMAS", x + 1, 15, CRGB(0, 45, 8));
-  drawText("CHRISTMAS", x, 14, CRGB(5, 235, 50));
+  drawText("CHRISTMAS", x - 1, 15, CRGB(0, 45, 8), true);
+  drawText("CHRISTMAS", x + 1, 15, CRGB(0, 45, 8), true);
+  drawText("CHRISTMAS", x, 14, CRGB(5, 235, 50), true);
   // Santa hat, holly leaves and animated neon sparkle.
   line(1, 3, 5, 1, CRGB::Red); line(2, 3, 7, 3, CRGB::Red);
   fillBox(1, 3, 7, 1, CRGB::White); pixel(5, 1, CRGB::White);
