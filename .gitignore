@@ -1,0 +1,10 @@
+.pio/
+.git-local/
+.vscode/
+.idea/
+*.bin
+*.elf
+*.map
+include/config.h
+platformio.ini
+

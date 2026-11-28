@@ -1,0 +1,613 @@
+#include <Arduino.h>
+#include <ArduinoOTA.h>
+#include <FastLED.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include <time.h>
+
+#include "config.h"
+#include "web_page.h"
+
+namespace {
+CRGB leds[LED_COUNT];
+WebServer server(80);
+Preferences preferences;
+
+enum class Animation : uint8_t { Auto, Tree, Santa, Sleigh, Greeting };
+
+struct Settings {
+  Animation animation = Animation::Auto;
+  uint8_t brightness = LED_INTENSITY_DEFAULT;
+  uint8_t speed = 50;
+} settings;
+
+struct Schedule {
+  bool enabled = SCHEDULE_ENABLED_DEFAULT;
+  uint16_t onMinute = SCHEDULE_ON_MINUTE_DEFAULT;
+  uint16_t offMinute = SCHEDULE_OFF_MINUTE_DEFAULT;
+} schedule;
+
+uint32_t lastFrameMs = 0;
+uint32_t animationStartedMs = 0;
+uint32_t frameNumber = 0;
+bool otaStarted = false;
+
+uint16_t xy(uint8_t x, uint8_t y) {
+  if (x >= MATRIX_WIDTH || y >= MATRIX_HEIGHT) return LED_COUNT;
+  uint8_t physicalX = x;
+  uint8_t physicalY = y;
+  if (DISPLAY_ROTATION == 90) {
+    physicalX = y;
+    physicalY = PHYSICAL_HEIGHT - 1 - x;
+  } else if (DISPLAY_ROTATION == 180) {
+    physicalX = PHYSICAL_WIDTH - 1 - x;
+    physicalY = PHYSICAL_HEIGHT - 1 - y;
+  } else if (DISPLAY_ROTATION == 270) {
+    physicalX = PHYSICAL_WIDTH - 1 - y;
+    physicalY = x;
+  }
+
+  uint8_t logicalPanel = physicalX / PANEL_WIDTH;
+  uint8_t panel = PANEL_ORDER_REVERSED ? PANEL_COUNT - 1 - logicalPanel : logicalPanel;
+  uint8_t localX = physicalX % PANEL_WIDTH;
+  uint8_t localY = physicalY;
+  if (PANEL_FLIP_X) localX = PANEL_WIDTH - 1 - localX;
+  if (PANEL_FLIP_Y) localY = PANEL_HEIGHT - 1 - localY;
+  uint16_t offset = static_cast<uint16_t>(localY) * PANEL_WIDTH;
+  if (SERPENTINE_ROWS && (localY & 1U)) localX = PANEL_WIDTH - 1 - localX;
+  return static_cast<uint16_t>(panel) * PANEL_WIDTH * PANEL_HEIGHT + offset + localX;
+}
+
+void pixel(int16_t x, int16_t y, const CRGB &color) {
+  if (x < 0 || x >= MATRIX_WIDTH || y < 0 || y >= MATRIX_HEIGHT) return;
+  leds[xy(x, y)] = color;
+}
+
+void block(int16_t x, int16_t y, uint8_t size, const CRGB &color) {
+  for (uint8_t yy = 0; yy < size; ++yy)
+    for (uint8_t xx = 0; xx < size; ++xx) pixel(x + xx, y + yy, color);
+}
+
+void fillBox(int16_t x, int16_t y, uint8_t width, uint8_t height, const CRGB &color) {
+  for (uint8_t yy = 0; yy < height; ++yy)
+    for (uint8_t xx = 0; xx < width; ++xx) pixel(x + xx, y + yy, color);
+}
+
+void line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, const CRGB &color) {
+  int16_t dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+  int16_t dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  int16_t error = dx + dy;
+  while (true) {
+    pixel(x0, y0, color);
+    if (x0 == x1 && y0 == y1) break;
+    int16_t twiceError = 2 * error;
+    if (twiceError >= dy) { error += dy; x0 += sx; }
+    if (twiceError <= dx) { error += dx; y0 += sy; }
+  }
+}
+
+void snowflake(int16_t x, int16_t y, const CRGB &color) {
+  pixel(x, y, color);
+  pixel(x - 1, y, color); pixel(x + 1, y, color);
+  pixel(x, y - 1, color); pixel(x, y + 1, color);
+}
+
+CRGB artColor(char code, uint32_t tick, uint8_t x, uint8_t y) {
+  switch (code) {
+    case 'K': return CRGB(8, 5, 4);       // outline
+    case 'R': return CRGB(235, 8, 18);    // bright red
+    case 'r': return CRGB(105, 2, 8);     // red shadow
+    case 'W': return CRGB(220, 225, 215); // snow/trim
+    case 'w': return CRGB(70, 85, 100);   // shaded snow
+    case 'S': return CRGB(255, 130, 75);  // skin
+    case 'G': return CRGB(0, 185, 38);    // tree green
+    case 'g': return CRGB(0, 58, 18);     // tree shadow
+    case 'L': return CRGB(35, 255, 65);   // tree highlight
+    case 'Y': return CRGB(255, 175, 15);  // gold
+    case 'B': return CRGB(15, 75, 240);   // blue
+    case 'C': return CRGB(30, 210, 255);  // cyan
+    case 'M': return CRGB(220, 20, 190);  // magenta
+    case 'O': return CRGB(135, 55, 10);   // brown
+    case '*': return ((tick / 3 + x + y) & 1U) ? CRGB(255, 220, 90) : CRGB::White;
+    default: return CRGB::Black;
+  }
+}
+
+void renderArt(const char art[][36], uint8_t rows, uint32_t tick) {
+  fill_solid(leds, LED_COUNT, CRGB::Black);
+  uint8_t height = rows < MATRIX_HEIGHT ? rows : MATRIX_HEIGHT;
+  for (uint8_t y = 0; y < height; ++y) {
+    for (uint8_t x = 0; x < MATRIX_WIDTH && x < 32; ++x) {
+      char code = art[y][x];
+      if (code != '.' && code != '\0') pixel(x, y, artColor(code, tick, x, y));
+    }
+  }
+}
+
+void renderArtCircular(const char art[][36], uint8_t rows, uint32_t tick,
+                       uint8_t horizontalShift) {
+  fill_solid(leds, LED_COUNT, CRGB::Black);
+  uint8_t height = rows < MATRIX_HEIGHT ? rows : MATRIX_HEIGHT;
+  for (uint8_t y = 0; y < height; ++y) {
+    for (uint8_t sourceX = 0; sourceX < MATRIX_WIDTH && sourceX < 32; ++sourceX) {
+      char code = art[y][sourceX];
+      if (code == '.' || code == '\0') continue;
+      uint8_t destinationX = (sourceX + horizontalShift) % MATRIX_WIDTH;
+      pixel(destinationX, y, artColor(code, tick, sourceX, y));
+    }
+  }
+}
+
+static const char TREE_ART[][36] PROGMEM = {
+  "...............Y................",
+  "..............YYY...............",
+  ".............YY*YY..............",
+  "...............G................",
+  "..............gGg...............",
+  ".............gGLGg..............",
+  "............gGGRGGg.............",
+  "...........gGLGGGLGg............",
+  "..........gGGGYGGGGGg...........",
+  ".........gGLGGGGGBGGLg..........",
+  "........gGGGYYYYYGGGGGg.........",
+  ".......gGLGGGGGGGGGRGGLg........",
+  "......gGGGBGGGGLGGGGGGGGg.......",
+  ".....gGLGGYYYYYYYYYGGGGLGg......",
+  "....gGGGGRGGGGGGGGGGBGGGGGg.....",
+  "...gGLGGGGGGLGGGGGGGGGGGLGGg....",
+  "..gGGGBYYYYYYYYYYYYYYYGRGGGGGg...",
+  ".gGLGGGGGGGGRGGGGLGGGGGGGGGLGg..",
+  "gGGGGLGGGBGGGGGGGGGGMGGGGLGGGGg.",
+  "....WWWWWWWWWWWWWWWWWWWWWWWW....",
+  "..............OOO...............",
+  "....RRRYR......OOO......BBYBB....",
+  "....RRYRR......OOO......BYYYB....",
+  "....RRRRR...WWWWWWWW....BBBBB...."
+};
+
+static const char SANTA_ART[][36] PROGMEM = {
+  "..................W.............",
+  ".................RRW............",
+  "................RRRRW...........",
+  "...............RRRRRR...........",
+  "..............WWWWWWWW...........",
+  "......OOOO....KSSSSSSK...........",
+  ".....OOOOOO...KS.K.SSK...........",
+  "....OOOYOOOO..KSSSSSSK...........",
+  "....OOOOOOOO..KWWSSWWK...........",
+  ".....OOOOOO...KWWWWWWK...........",
+  "......OOOO....KKWWWWKK...........",
+  ".............KRRRWWRRRK..........",
+  "........W...KRRRRRRRRRRK...W.....",
+  ".......WRR..KRRRWRRRRRRK..RRW....",
+  "......WRR...KRRRWRRRRRRK...RRW...",
+  ".....WW.....KRRRWRRRRRRK.....WW..",
+  ".............KKKKYKKKKK...........",
+  ".............KRRRRRRRRK...........",
+  "............KRRRRRRRRRRK..........",
+  "............WWWWWWWWWWWW..........",
+  ".............RRRK.KRRR............",
+  "............RRRK...KRRR...........",
+  "...........KKKK.....KKKK..........",
+  "..........KKKK.......KKKK........."
+};
+
+static const char SLEIGH_ART[][36] PROGMEM = {
+  "..YYY.......................*....",
+  ".YYYY...................*.........",
+  ".YYY..............................",
+  "..YY........*.....................",
+  "............................Y.Y...",
+  "...........W................YYY...",
+  "..........RRW...............YOY...",
+  ".........WWWWWW.............OOO...",
+  "....GGG..KSSSSK............OOOOO..",
+  "....GYG..KS.KSK.............O.KO..",
+  "..BBYBB..KWWWWK............OOOOO..",
+  "..BYYYB..KRRRRK...........OO.O.O..",
+  "..BBBBB.KRRRRRRK..........O..O..O.",
+  ".YYYY...KRRRYRRRK.........OO..O..OO",
+  ".YMMY..KRRRRRRRRRK...YYYYOOOOOOOOO",
+  "RRRRRRRRRRRRRRRRRRRRYYYYYOOOOROOO",
+  "rRRRRRRRRRRRRRRRRRRr.....OOOOOOOO",
+  ".rRRRRRRRRRRRRRRRRr........O....O.",
+  "..YYYYYYYYYYYYYYYYY.........O....O.",
+  "...Y.............Y.........O......O",
+  "....YYYYYYYYYYYYY..........O......O",
+  "......Y.......Y............O......O",
+  "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+  "wwWwwWwwWwwWwwWwwWwwWwwWwwWwwWww"
+};
+
+void animateTrees(uint32_t tick) {
+  renderArt(TREE_ART, sizeof(TREE_ART) / sizeof(TREE_ART[0]), tick);
+  const uint8_t sparkleX[] = {2, 6, 25, 29, 1, 30};
+  const uint8_t sparkleY[] = {2, 8, 5, 11, 15, 18};
+  uint8_t active = (tick / 3) % 6;
+  snowflake(sparkleX[active], sparkleY[active], CRGB(55, 80, 125));
+}
+
+void animateSanta(uint32_t tick) {
+  renderArt(SANTA_ART, sizeof(SANTA_ART) / sizeof(SANTA_ART[0]), tick);
+  uint8_t pose = (tick / 4) & 1U;
+  // Animated wave, boot highlights and drifting snow over the detailed sprite.
+  line(24, 13, pose ? 29 : 27, pose ? 8 : 16, CRGB(235, 8, 18));
+  block(pose ? 29 : 27, pose ? 7 : 16, 2, CRGB(220, 225, 215));
+  pixel(pose ? 11 : 14, 23, CRGB(65, 35, 15));
+  pixel(pose ? 22 : 19, 23, CRGB(65, 35, 15));
+  for (uint8_t i = 0; i < 6; ++i)
+    if (((tick / 3 + i) & 3U) == 0) snowflake((i * 9 + 2) % MATRIX_WIDTH, (i * 7 + tick / 5) % 18, CRGB(50, 80, 130));
+}
+
+void animateSleigh(uint32_t tick) {
+  uint8_t shift = (tick / 2) % MATRIX_WIDTH;
+  renderArtCircular(SLEIGH_ART, sizeof(SLEIGH_ART) / sizeof(SLEIGH_ART[0]), tick, shift);
+  uint8_t pose = (tick / 4) & 1U;
+  // Rudolph and his running hooves travel with the circularly wrapped scene.
+  pixel((30 + shift) % MATRIX_WIDTH, 14,
+        (tick / 2 & 1U) ? CRGB::Red : CRGB(90, 0, 0));
+  pixel(((pose ? 25 : 23) + shift) % MATRIX_WIDTH, 21, CRGB(135, 55, 10));
+  pixel(((pose ? 29 : 27) + shift) % MATRIX_WIDTH, 21, CRGB(135, 55, 10));
+  // Snow remains fixed to the sky, strengthening the sense of forward movement.
+  snowflake((tick * 3 / 2) % MATRIX_WIDTH, 3 + (tick / 7) % 5, CRGB(60, 105, 180));
+  pixel((17 + tick / 3) % MATRIX_WIDTH, 7, CRGB(130, 175, 230));
+}
+
+const uint8_t *glyph(char value) {
+  static const uint8_t A[] = {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11};
+  static const uint8_t C[] = {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E};
+  static const uint8_t E[] = {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F};
+  static const uint8_t H[] = {0x11,0x11,0x11,0x1F,0x11,0x11,0x11};
+  static const uint8_t I[] = {0x1F,0x04,0x04,0x04,0x04,0x04,0x1F};
+  static const uint8_t M[] = {0x11,0x1B,0x15,0x15,0x11,0x11,0x11};
+  static const uint8_t R[] = {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11};
+  static const uint8_t S[] = {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E};
+  static const uint8_t T[] = {0x1F,0x04,0x04,0x04,0x04,0x04,0x04};
+  static const uint8_t Y[] = {0x11,0x11,0x0A,0x04,0x04,0x04,0x04};
+  switch (value) {
+    case 'A': return A; case 'C': return C; case 'E': return E; case 'H': return H;
+    case 'I': return I; case 'M': return M; case 'R': return R; case 'S': return S;
+    case 'T': return T; default: return Y;
+  }
+}
+
+void drawText(const char *text, int16_t x, int16_t y, const CRGB &color,
+              bool rotate180 = false) {
+  uint8_t length = strlen(text);
+  int16_t wordWidth = static_cast<int16_t>(length) * 6 - 1;
+  for (uint8_t letter = 0; text[letter]; ++letter) {
+    const uint8_t *rows = glyph(text[letter]);
+    for (uint8_t row = 0; row < 7; ++row)
+      for (uint8_t col = 0; col < 5; ++col)
+        if (rows[row] & (0x10 >> col)) {
+          int16_t localX = letter * 6 + col;
+          int16_t localY = row;
+          if (rotate180) {
+            localX = wordWidth - 1 - localX;
+            localY = 6 - localY;
+          }
+          pixel(x + localX, y + localY, color);
+        }
+  }
+}
+
+void animateGreeting(uint32_t tick) {
+  fill_solid(leds, LED_COUNT, CRGB(5, 1, 0));
+  // Dark wooden backdrop and chasing marquee bulbs.
+  for (uint8_t x = 3; x < MATRIX_WIDTH; x += 7)
+    line(x, 0, x, MATRIX_HEIGHT - 1, CRGB(10, 3, 1));
+  for (uint8_t x = 0; x < MATRIX_WIDTH; x += 3) {
+    CRGB bulb = ((x / 3 + tick / 3) & 1U) ? CRGB(70, 40, 3) : CRGB(255, 150, 15);
+    pixel(x, 0, bulb); pixel(MATRIX_WIDTH - 1 - x, MATRIX_HEIGHT - 1, bulb);
+  }
+  // Dim offset layers create a neon halo around the crisp letter cores.
+  drawText("MERRY", 0, 4, CRGB(55, 0, 3), true);
+  drawText("MERRY", 2, 4, CRGB(55, 0, 3), true);
+  drawText("MERRY", 1, 3, CRGB(245, 12, 20), true);
+  constexpr int16_t wordWidth = 9 * 6 - 1;
+  int16_t x = MATRIX_WIDTH - static_cast<int16_t>((tick / 2) % (MATRIX_WIDTH + wordWidth));
+  drawText("CHRISTMAS", x - 1, 15, CRGB(0, 45, 8), true);
+  drawText("CHRISTMAS", x + 1, 15, CRGB(0, 45, 8), true);
+  drawText("CHRISTMAS", x, 14, CRGB(5, 235, 50), true);
+  // Santa hat, holly leaves and animated neon sparkle.
+  line(1, 3, 5, 1, CRGB::Red); line(2, 3, 7, 3, CRGB::Red);
+  fillBox(1, 3, 7, 1, CRGB::White); pixel(5, 1, CRGB::White);
+  pixel(29, 2, CRGB::Green); pixel(30, 1, CRGB::Green); pixel(30, 3, CRGB::Green);
+  pixel(31, 2, CRGB::Red);
+  snowflake((tick / 2) % MATRIX_WIDTH, 11, CRGB(150, 210, 255));
+}
+
+const char *animationName(Animation animation) {
+  switch (animation) {
+    case Animation::Tree: return "tree";
+    case Animation::Santa: return "santa";
+    case Animation::Sleigh: return "sleigh";
+    case Animation::Greeting: return "greeting";
+    default: return "auto";
+  }
+}
+
+Animation parseAnimation(const String &name) {
+  if (name == "tree") return Animation::Tree;
+  if (name == "santa") return Animation::Santa;
+  if (name == "sleigh") return Animation::Sleigh;
+  if (name == "greeting") return Animation::Greeting;
+  return Animation::Auto;
+}
+
+Animation currentAnimation() {
+  if (settings.animation != Animation::Auto) return settings.animation;
+  constexpr Animation show[] = {Animation::Tree, Animation::Santa, Animation::Sleigh, Animation::Greeting};
+  return show[((millis() - animationStartedMs) / 20000UL) % 4];
+}
+
+void renderAnimation() {
+  static bool wasDisplayEnabled = true;
+  bool displayEnabled = true;
+  if (schedule.enabled) {
+    struct tm localTime;
+    if (getLocalTime(&localTime, 0)) {
+      uint16_t nowMinute = localTime.tm_hour * 60 + localTime.tm_min;
+      if (schedule.onMinute != schedule.offMinute) {
+        displayEnabled = schedule.onMinute < schedule.offMinute
+                             ? nowMinute >= schedule.onMinute && nowMinute < schedule.offMinute
+                             : nowMinute >= schedule.onMinute || nowMinute < schedule.offMinute;
+      }
+    }
+  }
+  if (!displayEnabled) {
+    if (wasDisplayEnabled) {
+      FastLED.clear(true);
+      wasDisplayEnabled = false;
+    }
+    return;
+  }
+  if (!wasDisplayEnabled) {
+    wasDisplayEnabled = true;
+    animationStartedMs = millis();
+    frameNumber = 0;
+    lastFrameMs = 0;
+  }
+
+  uint32_t now = millis();
+  uint16_t interval = map(settings.speed, 1, 100, 150, 20);
+  if (now - lastFrameMs < interval) return;
+  lastFrameMs = now;
+  ++frameNumber;
+
+  switch (currentAnimation()) {
+    case Animation::Tree: animateTrees(frameNumber); break;
+    case Animation::Santa: animateSanta(frameNumber); break;
+    case Animation::Sleigh: animateSleigh(frameNumber); break;
+    case Animation::Greeting: animateGreeting(frameNumber); break;
+    default: break;
+  }
+  FastLED.show();
+}
+
+String jsonEscape(const String &input) {
+  String output;
+  output.reserve(input.length() + 4);
+  for (char c : input) {
+    if (c == '\\' || c == '"') output += '\\';
+    if (c >= 0x20) output += c;
+  }
+  return output;
+}
+
+void saveDisplaySettings() {
+  preferences.begin("xmas", false);
+  preferences.putUChar("animation", static_cast<uint8_t>(settings.animation));
+  preferences.putUChar("brightness", settings.brightness);
+  preferences.putUChar("speed", settings.speed);
+  preferences.end();
+}
+
+void loadSettings() {
+  preferences.begin("xmas", true);
+  uint8_t storedAnimation = preferences.getUChar("animation", 0);
+  settings.animation = storedAnimation <= static_cast<uint8_t>(Animation::Greeting)
+                           ? static_cast<Animation>(storedAnimation) : Animation::Auto;
+  settings.brightness = constrain(preferences.getUChar("brightness", LED_INTENSITY_DEFAULT),
+                                  1, LED_INTENSITY_MAX);
+  settings.speed = constrain(preferences.getUChar("speed", 50), 1, 100);
+  preferences.end();
+
+  preferences.begin("schedule", true);
+  schedule.enabled = preferences.getBool("enabled", SCHEDULE_ENABLED_DEFAULT);
+  schedule.onMinute = preferences.getUShort("on", SCHEDULE_ON_MINUTE_DEFAULT);
+  schedule.offMinute = preferences.getUShort("off", SCHEDULE_OFF_MINUTE_DEFAULT);
+  preferences.end();
+  if (schedule.onMinute >= 24 * 60) schedule.onMinute = SCHEDULE_ON_MINUTE_DEFAULT;
+  if (schedule.offMinute >= 24 * 60) schedule.offMinute = SCHEDULE_OFF_MINUTE_DEFAULT;
+}
+
+String clockText(uint16_t minuteOfDay) {
+  char value[6];
+  uint8_t hour = minuteOfDay / 60;
+  uint8_t minute = minuteOfDay % 60;
+  value[0] = '0' + hour / 10;
+  value[1] = '0' + hour % 10;
+  value[2] = ':';
+  value[3] = '0' + minute / 10;
+  value[4] = '0' + minute % 10;
+  value[5] = '\0';
+  return String(value);
+}
+
+int16_t parseClock(const String &value) {
+  if (value.length() != 5 || value.charAt(2) != ':') return -1;
+  if (!isDigit(value.charAt(0)) || !isDigit(value.charAt(1)) ||
+      !isDigit(value.charAt(3)) || !isDigit(value.charAt(4))) return -1;
+  int hour = value.substring(0, 2).toInt();
+  int minute = value.substring(3, 5).toInt();
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return -1;
+  return hour * 60 + minute;
+}
+
+void sendStatus() {
+  preferences.begin("wifi", true);
+  String ssid = preferences.getString("ssid", WIFI_SSID);
+  preferences.end();
+  struct tm localTime;
+  char localTimeText[24] = "not synchronized";
+  if (getLocalTime(&localTime, 0))
+    strftime(localTimeText, sizeof(localTimeText), "%Y-%m-%d %H:%M:%S", &localTime);
+  String json = "{\"animation\":\"" + String(animationName(settings.animation)) +
+                "\",\"brightness\":" + settings.brightness +
+                ",\"max_intensity\":" + LED_INTENSITY_MAX +
+                ",\"speed\":" + settings.speed +
+                ",\"connected\":" + (WiFi.status() == WL_CONNECTED ? "true" : "false") +
+                ",\"ssid\":\"" + jsonEscape(ssid) +
+                "\",\"ip\":\"" + (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("not connected")) +
+                "\",\"hostname\":\"" + DEVICE_HOSTNAME +
+                "\",\"local_time\":\"" + localTimeText +
+                "\",\"schedule\":{\"enabled\":" + (schedule.enabled ? "true" : "false") +
+                ",\"on_time\":\"" + clockText(schedule.onMinute) +
+                "\",\"off_time\":\"" + clockText(schedule.offMinute) + "\"}}";
+  server.send(200, "application/json", json);
+}
+
+void configureWebServer() {
+  server.on("/", HTTP_GET, [] { server.send_P(200, "text/html", CONTROL_PAGE); });
+  server.on("/api/status", HTTP_GET, sendStatus);
+  server.on("/api/settings", HTTP_POST, [] {
+    if (!server.hasArg("animation") || !server.hasArg("brightness") || !server.hasArg("speed")) {
+      server.send(400, "application/json", "{\"error\":\"missing fields\"}");
+      return;
+    }
+    settings.animation = parseAnimation(server.arg("animation"));
+    settings.brightness = constrain(server.arg("brightness").toInt(), 1, LED_INTENSITY_MAX);
+    settings.speed = constrain(server.arg("speed").toInt(), 1, 100);
+    FastLED.setBrightness(settings.brightness);
+    animationStartedMs = millis();
+    frameNumber = 0;
+    saveDisplaySettings();
+    server.send(200, "application/json", "{\"ok\":true}");
+  });
+  server.on("/api/schedule", HTTP_POST, [] {
+    int16_t onMinute = parseClock(server.arg("on_time"));
+    int16_t offMinute = parseClock(server.arg("off_time"));
+    if (onMinute < 0 || offMinute < 0) {
+      server.send(400, "application/json", "{\"error\":\"invalid time\"}");
+      return;
+    }
+    schedule.enabled = server.hasArg("enabled") && server.arg("enabled") == "1";
+    schedule.onMinute = onMinute;
+    schedule.offMinute = offMinute;
+    preferences.begin("schedule", false);
+    preferences.putBool("enabled", schedule.enabled);
+    preferences.putUShort("on", schedule.onMinute);
+    preferences.putUShort("off", schedule.offMinute);
+    preferences.end();
+    server.send(200, "application/json", "{\"ok\":true}");
+  });
+  server.on("/api/wifi", HTTP_POST, [] {
+    String ssid = server.arg("ssid");
+    String password = server.arg("password");
+    if (ssid.isEmpty() || ssid.length() > 32 || password.length() > 63) {
+      server.send(400, "application/json", "{\"error\":\"invalid credentials\"}");
+      return;
+    }
+    preferences.begin("wifi", false);
+    preferences.putString("ssid", ssid);
+    preferences.putString("password", password);
+    preferences.end();
+    server.send(200, "application/json", "{\"ok\":true}");
+    delay(500);
+    ESP.restart();
+  });
+  server.onNotFound([] { server.send(404, "application/json", "{\"error\":\"not found\"}"); });
+  server.begin();
+}
+
+void configureOTA() {
+  if (!OTA_ENABLED || otaStarted || WiFi.status() != WL_CONNECTED) return;
+
+  ArduinoOTA.setHostname(DEVICE_HOSTNAME);
+  ArduinoOTA.setPort(OTA_PORT);
+  if (strlen(OTA_PASSWORD) > 0) ArduinoOTA.setPassword(OTA_PASSWORD);
+  ArduinoOTA.onStart([] {
+    Serial.println(ArduinoOTA.getCommand() == U_FLASH
+                       ? "OTA: firmware update started"
+                       : "OTA: filesystem update started");
+    FastLED.clear(true);
+  });
+  ArduinoOTA.onEnd([] { Serial.println("\nOTA: update complete; restarting"); });
+  ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
+    Serial.printf("OTA: %u%%\r", total ? (progress * 100U) / total : 0U);
+  });
+  ArduinoOTA.onError([](ota_error_t error) {
+    Serial.printf("\nOTA error [%u]: ", error);
+    switch (error) {
+      case OTA_AUTH_ERROR: Serial.println("authentication failed"); break;
+      case OTA_BEGIN_ERROR: Serial.println("begin failed"); break;
+      case OTA_CONNECT_ERROR: Serial.println("connection failed"); break;
+      case OTA_RECEIVE_ERROR: Serial.println("receive failed"); break;
+      case OTA_END_ERROR: Serial.println("end failed"); break;
+      default: Serial.println("unknown error"); break;
+    }
+  });
+  ArduinoOTA.begin();
+  otaStarted = true;
+  Serial.printf("OTA ready: %s.local:%u\n", DEVICE_HOSTNAME, OTA_PORT);
+}
+
+void configureNetwork() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(DEVICE_HOSTNAME);
+  WiFi.setAutoReconnect(true);
+  WiFi.persistent(false);
+
+  preferences.begin("wifi", true);
+  String ssid = preferences.getString("ssid", WIFI_SSID);
+  String password = preferences.getString("password", WIFI_PASSWORD);
+  preferences.end();
+  if (!ssid.isEmpty() && ssid != "YOUR_WIFI_NAME") {
+    Serial.printf("Connecting to Wi-Fi station: %s", ssid.c_str());
+    WiFi.begin(ssid.c_str(), password.c_str());
+    uint32_t started = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - started < WIFI_CONNECT_TIMEOUT_MS) {
+      Serial.print('.');
+      delay(250);
+    }
+    Serial.println();
+  } else {
+    Serial.println("Wi-Fi is not configured. Set WIFI_SSID and WIFI_PASSWORD in include/config.h.");
+  }
+  if (WiFi.status() == WL_CONNECTED && MDNS.begin(DEVICE_HOSTNAME))
+    MDNS.addService("http", "tcp", 80);
+  configTzTime(TIMEZONE, NTP_SERVER_1, NTP_SERVER_2);
+  configureWebServer();
+  configureOTA();
+
+  if (WiFi.status() == WL_CONNECTED)
+    Serial.printf("Wi-Fi: %s (http://%s or http://%s.local)\n", ssid.c_str(), WiFi.localIP().toString().c_str(), DEVICE_HOSTNAME);
+  else
+    Serial.println("Wi-Fi connection failed; the controller will keep retrying automatically.");
+}
+} // namespace
+
+void setup() {
+  Serial.begin(115200);
+  loadSettings();
+  FastLED.addLeds<WS2812B, DATA_PIN, GRB>(leds, LED_COUNT).setCorrection(TypicalLEDStrip);
+  FastLED.setBrightness(settings.brightness);
+  FastLED.setMaxPowerInVoltsAndMilliamps(5, MAX_MILLIAMPS);
+  fill_solid(leds, LED_COUNT, CRGB::Black);
+  FastLED.show();
+  random16_add_entropy(esp_random());
+  animationStartedMs = millis();
+  configureNetwork();
+}
+
+void loop() {
+  if (!otaStarted && WiFi.status() == WL_CONNECTED) configureOTA();
+  if (otaStarted) ArduinoOTA.handle();
+  server.handleClient();
+  renderAnimation();
+  delay(1);
+}
+
