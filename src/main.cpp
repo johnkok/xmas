@@ -153,33 +153,6 @@ void renderArtCircular(const char art[][36], uint8_t rows, uint32_t tick,
   }
 }
 
-static const char TREE_ART[][36] PROGMEM = {
-  "...............Y................",
-  "..............YYY...............",
-  ".............YY*YY..............",
-  "...............G................",
-  "..............gGg...............",
-  ".............gGLGg..............",
-  "............gGGRGGg.............",
-  "...........gGLGGGLGg............",
-  "..........gGGGYGGGGGg...........",
-  ".........gGLGGGGGBGGLg..........",
-  "........gGGGYYYYYGGGGGg.........",
-  ".......gGLGGGGGGGGGRGGLg........",
-  "......gGGGBGGGGLGGGGGGGGg.......",
-  ".....gGLGGYYYYYYYYYGGGGLGg......",
-  "....gGGGGRGGGGGGGGGGBGGGGGg.....",
-  "...gGLGGGGGGLGGGGGGGGGGGLGGg....",
-  "..gGGGBYYYYYYYYYYYYYYYGRGGGGGg...",
-  ".gGLGGGGGGGGRGGGGLGGGGGGGGGLGg..",
-  "gGGGGLGGGBGGGGGGGGGGMGGGGLGGGGg.",
-  "....WWWWWWWWWWWWWWWWWWWWWWWW....",
-  "..............OOO...............",
-  "....RRRYR......OOO......BBYBB....",
-  "....RRYRR......OOO......BYYYB....",
-  "....RRRRR...WWWWWWWW....BBBBB...."
-};
-
 static const char SANTA_ART[][36] PROGMEM = {
   "..................W.............",
   ".................RRW............",
@@ -235,11 +208,103 @@ static const char SLEIGH_ART[][36] PROGMEM = {
 };
 
 void animateTrees(uint32_t tick) {
-  renderArt(TREE_ART, sizeof(TREE_ART) / sizeof(TREE_ART[0]), tick);
-  const uint8_t sparkleX[] = {2, 6, 25, 29, 1, 30};
-  const uint8_t sparkleY[] = {2, 8, 5, 11, 15, 18};
-  uint8_t active = (tick / 3) % 6;
-  snowflake(sparkleX[active], sparkleY[active], CRGB(55, 80, 125));
+  // Moonlit blue-black sky, subtly brighter near the snowy ground.
+  for (uint8_t y = 0; y < MATRIX_HEIGHT; ++y)
+    for (uint8_t x = 0; x < MATRIX_WIDTH; ++x)
+      pixel(x, y, CRGB(0, y / 8, 6 + y / 3));
+
+  // Irregular branch tiers create a natural evergreen silhouette instead of
+  // a single geometric triangle.
+  static const uint8_t leftEdge[]  = {15,14,13,12,14,11,10,9,12,8,7,6,10,5,4,3,1};
+  static const uint8_t rightEdge[] = {16,17,18,19,17,20,21,22,19,23,24,25,21,26,27,28,30};
+  constexpr uint8_t firstTreeY = 3;
+  constexpr uint8_t treeRows = sizeof(leftEdge) / sizeof(leftEdge[0]);
+  for (uint8_t row = 0; row < treeRows; ++row) {
+    uint8_t y = firstTreeY + row;
+    for (uint8_t x = leftEdge[row]; x <= rightEdge[row]; ++x) {
+      bool edge = x == leftEdge[row] || x == rightEdge[row];
+      uint8_t texture = (x * 17 + y * 23 + row * 7) % 11;
+      CRGB green = edge ? CRGB(0, 38, 10)
+                        : texture < 3 ? CRGB(0, 72, 15)
+                        : texture > 8 ? CRGB(12, 185, 42)
+                                      : CRGB(0, 120, 25);
+      pixel(x, y, green);
+    }
+    // Drooping needles at the tips make each tier less symmetrical.
+    if (row > 2 && (row % 4) != 0) {
+      pixel(leftEdge[row], y + 1, CRGB(0, 45, 10));
+      if (row & 1U) pixel(rightEdge[row], y + 1, CRGB(0, 52, 12));
+    }
+  }
+
+  // Dark glimpses of the trunk and inner branches add depth.
+  pixel(15, 7, CRGB(50, 24, 6)); pixel(16, 11, CRGB(60, 27, 7));
+  pixel(15, 15, CRGB(55, 25, 6)); pixel(16, 18, CRGB(62, 28, 7));
+
+  // Snow lies only on upward-facing boughs, with cool shaded undersides.
+  const CRGB snow(190, 220, 235);
+  const CRGB snowShade(45, 85, 120);
+  line(13, 5, 16, 5, snow); pixel(17, 5, snowShade);
+  line(11, 8, 15, 8, snow); line(18, 8, 20, 8, snowShade);
+  line(9, 12, 14, 12, snow); line(19, 12, 23, 12, snow);
+  line(6, 16, 12, 16, snow); line(21, 16, 26, 16, snowShade);
+  line(3, 19, 9, 19, snowShade); line(23, 19, 29, 19, snow);
+
+  // Three gently curved garland passes follow the branch contours.
+  const CRGB garland(255, 155, 12);
+  line(12, 7, 15, 8, garland); line(15, 8, 19, 8, garland);
+  line(9, 11, 15, 13, garland); line(15, 13, 22, 12, garland);
+  line(6, 15, 14, 17, garland); line(14, 17, 25, 16, garland);
+
+  // Baubles in varied sizes/colors sit at different branch depths.
+  const int8_t ornamentX[] = {14,18,12,20,9,16,23,6,13,19,26,4,11,22,28};
+  const int8_t ornamentY[] = {6,8,10,10,13,14,13,17,18,17,17,19,19,19,19};
+  const CRGB ornamentColors[] = {
+    CRGB(245,8,18), CRGB(255,180,12), CRGB(20,85,255), CRGB(220,15,180),
+    CRGB(245,8,18), CRGB(255,185,18), CRGB(25,95,255), CRGB(225,20,175),
+    CRGB(245,8,18), CRGB(255,180,12), CRGB(20,85,255), CRGB(245,8,18),
+    CRGB(255,180,12), CRGB(220,15,180), CRGB(245,8,18)
+  };
+  for (uint8_t i = 0; i < sizeof(ornamentX) / sizeof(ornamentX[0]); ++i) {
+    pixel(ornamentX[i], ornamentY[i], ornamentColors[i]);
+    if ((i + tick / 6) % 7 == 0) glowPoint(ornamentX[i], ornamentY[i], ornamentColors[i]);
+  }
+
+  // Warm-white fairy lights pulse independently instead of blinking together.
+  const uint8_t lightX[] = {15,13,17,11,19,8,14,21,6,12,18,25,3,9,23,29};
+  const uint8_t lightY[] = {4,7,7,9,9,12,11,12,15,14,15,15,18,18,18,18};
+  for (uint8_t i = 0; i < sizeof(lightX) / sizeof(lightX[0]); ++i) {
+    CRGB light = ((tick / 3 + i * 2) % 9 < 3) ? CRGB(255, 245, 160)
+                                                : CRGB(95, 55, 5);
+    if (light.r > 200) glowPoint(lightX[i], lightY[i], light);
+    else pixel(lightX[i], lightY[i], light);
+  }
+
+  // Five-point impression of a star with a breathing golden center.
+  line(15, 0, 15, 3, CRGB(255, 180, 18));
+  line(13, 1, 17, 1, CRGB(255, 195, 25));
+  pixel(14, 2, CRGB(255, 135, 8)); pixel(16, 2, CRGB(255, 135, 8));
+  CRGB starCore = ((tick / 4) & 1U) ? CRGB(255, 255, 190) : CRGB(255, 195, 35);
+  glowPoint(15, 1, starCore);
+
+  // Bark-textured trunk, snow bank and wrapped presents at the base.
+  fillBox(14, 20, 4, 3, CRGB(75, 31, 7));
+  pixel(15, 20, CRGB(135, 62, 12)); pixel(17, 21, CRGB(45, 18, 5));
+  line(0, 22, 31, 22, CRGB(185, 215, 235));
+  for (uint8_t x = 0; x < MATRIX_WIDTH; ++x)
+    pixel(x, 23, (x & 1U) ? CRGB(45, 75, 105) : CRGB(120, 155, 185));
+  fillBox(4, 19, 5, 4, CRGB(190, 5, 15));
+  line(6, 19, 6, 22, CRGB(255, 180, 15)); line(4, 20, 8, 20, CRGB(255, 180, 15));
+  fillBox(24, 20, 5, 3, CRGB(15, 65, 210));
+  line(26, 20, 26, 22, CRGB(255, 180, 15));
+
+  // Slow snow falls in front and behind the tree on separate paths.
+  const uint8_t snowX[] = {1,5,10,21,27,31,3,24};
+  for (uint8_t i = 0; i < sizeof(snowX) / sizeof(snowX[0]); ++i) {
+    uint8_t y = (tick / (3 + (i & 1U)) + i * 5) % 21;
+    CRGB flake = (i & 1U) ? CRGB(55, 95, 145) : CRGB(135, 185, 225);
+    pixel(snowX[i], y, flake);
+  }
 }
 
 void animateSanta(uint32_t tick) {
