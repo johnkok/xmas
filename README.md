@@ -1,6 +1,6 @@
 # ESP-WROVER Christmas LED Panels
 
-Firmware for an ESP-WROVER-DEV/ESP32 driving three chained 8×32 WS2812B panels. It provides illuminated-tree, walking-Santa, Santa-sleigh, neon-greeting, and automatic-show animations plus a mobile-friendly control page hosted directly by the ESP32.
+Firmware for an ESP-WROVER-DEV/ESP32 driving three chained 8×32 WS2812B panels. It provides illuminated-tree, walking-Santa, Santa-sleigh, detailed reindeer-flight, neon-greeting, and automatic-show animations plus a mobile-friendly control page hosted directly by the ESP32.
 
 ## Hardware
 

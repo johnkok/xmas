@@ -15,7 +15,7 @@ CRGB leds[LED_COUNT];
 WebServer server(80);
 Preferences preferences;
 
-enum class Animation : uint8_t { Auto, Tree, Santa, Sleigh, Greeting };
+enum class Animation : uint8_t { Auto, Tree, Santa, Sleigh, Greeting, Flight };
 
 struct Settings {
   Animation animation = Animation::Auto;
@@ -255,6 +255,102 @@ void animateSleigh(uint32_t tick) {
   pixel((17 + tick / 3) % MATRIX_WIDTH, 7, CRGB(130, 175, 230));
 }
 
+void drawFlightReindeer(int16_t x, int16_t y, bool runningPose, bool lead) {
+  const CRGB gold(255, 158, 12);
+  const CRGB highlight(255, 225, 65);
+  const CRGB shadow(105, 38, 3);
+
+  // Tail, body, chest and raised neck with a warm neon outline.
+  line(x - 1, y + 6, x + 1, y + 4, highlight);
+  fillBox(x, y + 4, 6, 4, shadow);
+  line(x, y + 4, x + 5, y + 4, highlight);
+  line(x, y + 7, x + 5, y + 7, gold);
+  fillBox(x + 4, y + 2, 3, 5, gold);
+  fillBox(x + 5, y + 1, 3, 3, shadow);
+  line(x + 5, y + 1, x + 7, y + 1, highlight);
+  pixel(x + 7, y + 2, lead ? CRGB(255, 8, 8) : highlight);
+  pixel(x + 6, y + 2, CRGB::White);
+
+  // Branching antlers and ears.
+  line(x + 5, y + 1, x + 4, y - 2, gold);
+  line(x + 4, y - 1, x + 2, y - 2, highlight);
+  line(x + 4, y - 1, x + 5, y - 3, highlight);
+  line(x + 6, y + 1, x + 7, y - 2, gold);
+  line(x + 7, y - 1, x + 8, y - 2, highlight);
+  pixel(x + 4, y + 1, highlight);
+
+  // Two-frame gallop keeps the legs readable on the small matrix.
+  if (runningPose) {
+    line(x + 1, y + 8, x - 1, y + 11, gold);
+    line(x + 4, y + 8, x + 6, y + 10, highlight);
+    pixel(x - 1, y + 11, shadow); pixel(x + 6, y + 10, shadow);
+  } else {
+    line(x + 1, y + 8, x + 3, y + 11, highlight);
+    line(x + 4, y + 8, x + 2, y + 11, gold);
+    pixel(x + 3, y + 11, shadow); pixel(x + 2, y + 11, shadow);
+  }
+}
+
+void animateFlight(uint32_t tick) {
+  fill_solid(leds, LED_COUNT, CRGB(0, 0, 10));
+
+  // Blue hanging light curtain and independently twinkling snowflakes.
+  for (uint8_t x = 1; x < MATRIX_WIDTH; x += 4) {
+    uint8_t length = 4 + ((x * 3) % 8);
+    for (uint8_t y = 0; y < length; ++y) {
+      uint8_t glow = ((tick / 2 + x + y) % 7 == 0) ? 210 : 38;
+      pixel(x, y, CRGB(0, glow / 2, glow));
+    }
+    pixel(x, length, CRGB(110, 205, 255));
+  }
+  const uint8_t starX[] = {3, 14, 22, 29, 8};
+  const uint8_t starY[] = {3, 1, 5, 3, 8};
+  snowflake(starX[(tick / 5) % 5], starY[(tick / 5) % 5], CRGB(125, 205, 255));
+
+  int16_t bob = ((tick / 6) & 1U) ? 1 : 0;
+  bool pose = ((tick / 3) & 1U) != 0;
+
+  // Gift sack behind Santa.
+  fillBox(0, 10 + bob, 5, 5, CRGB(115, 0, 8));
+  line(0, 10 + bob, 4, 9 + bob, CRGB(250, 15, 24));
+  fillBox(1, 8 + bob, 2, 3, CRGB(0, 150, 35));
+  pixel(0, 8 + bob, CRGB(255, 180, 15));
+  pixel(3, 9 + bob, CRGB(35, 220, 60));
+
+  // Santa: hat, face, beard, coat and waving arm.
+  line(7, 4 + bob, 11, 2 + bob, CRGB(245, 8, 18));
+  pixel(11, 2 + bob, CRGB::White);
+  fillBox(6, 5 + bob, 6, 2, CRGB::White);
+  fillBox(7, 6 + bob, 5, 4, CRGB(255, 120, 70));
+  pixel(8, 7 + bob, CRGB::Black); pixel(11, 7 + bob, CRGB::Black);
+  fillBox(6, 9 + bob, 7, 3, CRGB::White);
+  fillBox(5, 11 + bob, 8, 5, CRGB(220, 5, 15));
+  line(11, 12 + bob, pose ? 15 : 14, pose ? 8 + bob : 11 + bob, CRGB(240, 8, 18));
+  block(pose ? 15 : 14, pose ? 7 + bob : 10 + bob, 2, CRGB::White);
+
+  // Curved red sleigh with gold trim and runner.
+  fillBox(1, 14 + bob, 14, 4, CRGB(100, 0, 8));
+  line(1, 14 + bob, 14, 17 + bob, CRGB(245, 8, 18));
+  line(14, 17 + bob, 17, 13 + bob, CRGB(255, 45, 18));
+  line(16, 13 + bob, 17, 10 + bob, CRGB(255, 175, 20));
+  line(2, 18 + bob, 2, 20 + bob, CRGB(255, 175, 20));
+  line(13, 18 + bob, 12, 20 + bob, CRGB(255, 175, 20));
+  line(1, 20 + bob, 14, 20 + bob, CRGB(255, 205, 35));
+  line(14, 20 + bob, 16, 19 + bob, CRGB(255, 205, 35));
+  for (uint8_t x = 3; x < 14; x += 3)
+    pixel(x, 16 + bob, ((tick / 2 + x) & 1U) ? CRGB::White : CRGB(255, 155, 12));
+
+  // Two reindeer, pulsing reins and alternating gallop phases.
+  line(16, 13 + bob, 20, 12 + bob, (tick & 1U) ? CRGB(255, 210, 45) : CRGB(150, 75, 5));
+  line(16, 14 + bob, 27, 12 + bob, CRGB(255, 155, 12));
+  drawFlightReindeer(17, 8 + bob, pose, false);
+  drawFlightReindeer(24, 7 + bob, !pose, true);
+
+  // Foreground snow crosses the scene at a different speed.
+  pixel((tick / 2 + 5) % MATRIX_WIDTH, 12, CRGB(130, 200, 255));
+  pixel((tick / 3 + 19) % MATRIX_WIDTH, 18, CRGB(80, 145, 230));
+}
+
 const uint8_t *glyph(char value) {
   static const uint8_t A[] = {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11};
   static const uint8_t C[] = {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E};
@@ -321,6 +417,7 @@ const char *animationName(Animation animation) {
     case Animation::Santa: return "santa";
     case Animation::Sleigh: return "sleigh";
     case Animation::Greeting: return "greeting";
+    case Animation::Flight: return "flight";
     default: return "auto";
   }
 }
@@ -330,13 +427,15 @@ Animation parseAnimation(const String &name) {
   if (name == "santa") return Animation::Santa;
   if (name == "sleigh") return Animation::Sleigh;
   if (name == "greeting") return Animation::Greeting;
+  if (name == "flight") return Animation::Flight;
   return Animation::Auto;
 }
 
 Animation currentAnimation() {
   if (settings.animation != Animation::Auto) return settings.animation;
-  constexpr Animation show[] = {Animation::Tree, Animation::Santa, Animation::Sleigh, Animation::Greeting};
-  return show[((millis() - animationStartedMs) / 20000UL) % 4];
+  constexpr Animation show[] = {Animation::Tree, Animation::Santa, Animation::Sleigh,
+                                Animation::Greeting, Animation::Flight};
+  return show[((millis() - animationStartedMs) / 20000UL) % 5];
 }
 
 void renderAnimation() {
@@ -378,6 +477,7 @@ void renderAnimation() {
     case Animation::Santa: animateSanta(frameNumber); break;
     case Animation::Sleigh: animateSleigh(frameNumber); break;
     case Animation::Greeting: animateGreeting(frameNumber); break;
+    case Animation::Flight: animateFlight(frameNumber); break;
     default: break;
   }
   FastLED.show();
@@ -404,7 +504,7 @@ void saveDisplaySettings() {
 void loadSettings() {
   preferences.begin("xmas", true);
   uint8_t storedAnimation = preferences.getUChar("animation", 0);
-  settings.animation = storedAnimation <= static_cast<uint8_t>(Animation::Greeting)
+  settings.animation = storedAnimation <= static_cast<uint8_t>(Animation::Flight)
                            ? static_cast<Animation>(storedAnimation) : Animation::Auto;
   settings.brightness = constrain(preferences.getUChar("brightness", LED_INTENSITY_DEFAULT),
                                   1, LED_INTENSITY_MAX);

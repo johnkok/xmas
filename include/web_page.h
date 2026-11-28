@@ -27,7 +27,7 @@ const char CONTROL_PAGE[] PROGMEM = R"HTML(
     <form id="displayForm">
       <label for="animation">Animation</label>
       <select id="animation" name="animation">
-        <option value="auto">Automatic show</option><option value="tree">Illuminated tree</option><option value="santa">Walking Santa</option><option value="sleigh">Santa's sleigh</option><option value="greeting">Merry Christmas sign</option>
+        <option value="auto">Automatic show</option><option value="tree">Illuminated tree</option><option value="santa">Walking Santa</option><option value="sleigh">Santa's sleigh</option><option value="greeting">Merry Christmas sign</option><option value="flight">Santa reindeer flight</option>
       </select>
       <label for="brightness">LED intensity</label><div class="row"><input id="brightness" name="brightness" type="range" min="1" max="255"><output id="brightnessValue"></output></div>
       <label for="speed">Speed</label><div class="row"><input id="speed" name="speed" type="range" min="1" max="100"><output id="speedValue"></output></div>
