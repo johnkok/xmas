@@ -128,17 +128,6 @@ CRGB artColor(char code, uint32_t tick, uint8_t x, uint8_t y) {
   }
 }
 
-void renderArt(const char art[][36], uint8_t rows, uint32_t tick) {
-  fill_solid(leds, LED_COUNT, CRGB::Black);
-  uint8_t height = rows < MATRIX_HEIGHT ? rows : MATRIX_HEIGHT;
-  for (uint8_t y = 0; y < height; ++y) {
-    for (uint8_t x = 0; x < MATRIX_WIDTH && x < 32; ++x) {
-      char code = art[y][x];
-      if (code != '.' && code != '\0') pixel(x, y, artColor(code, tick, x, y));
-    }
-  }
-}
-
 void renderArtCircular(const char art[][36], uint8_t rows, uint32_t tick,
                        uint8_t horizontalShift) {
   fill_solid(leds, LED_COUNT, CRGB::Black);
@@ -152,33 +141,6 @@ void renderArtCircular(const char art[][36], uint8_t rows, uint32_t tick,
     }
   }
 }
-
-static const char SANTA_ART[][36] PROGMEM = {
-  "..................W.............",
-  ".................RRW............",
-  "................RRRRW...........",
-  "...............RRRRRR...........",
-  "..............WWWWWWWW...........",
-  "......OOOO....KSSSSSSK...........",
-  ".....OOOOOO...KS.K.SSK...........",
-  "....OOOYOOOO..KSSSSSSK...........",
-  "....OOOOOOOO..KWWSSWWK...........",
-  ".....OOOOOO...KWWWWWWK...........",
-  "......OOOO....KKWWWWKK...........",
-  ".............KRRRWWRRRK..........",
-  "........W...KRRRRRRRRRRK...W.....",
-  ".......WRR..KRRRWRRRRRRK..RRW....",
-  "......WRR...KRRRWRRRRRRK...RRW...",
-  ".....WW.....KRRRWRRRRRRK.....WW..",
-  ".............KKKKYKKKKK...........",
-  ".............KRRRRRRRRK...........",
-  "............KRRRRRRRRRRK..........",
-  "............WWWWWWWWWWWW..........",
-  ".............RRRK.KRRR............",
-  "............RRRK...KRRR...........",
-  "...........KKKK.....KKKK..........",
-  "..........KKKK.......KKKK........."
-};
 
 static const char SLEIGH_ART[][36] PROGMEM = {
   "..YYY.......................*....",
@@ -307,16 +269,102 @@ void animateTrees(uint32_t tick) {
   }
 }
 
+void drawWalkingSanta(int16_t x, int16_t y, uint8_t pose, uint32_t tick) {
+  const CRGB coat(225, 5, 16);
+  const CRGB coatLight(255, 25, 28);
+  const CRGB coatShadow(105, 0, 8);
+  const CRGB fur(225, 235, 230);
+  const CRGB furShade(85, 105, 120);
+  const CRGB skin(255, 125, 78);
+  const CRGB boot(34, 16, 8);
+
+  // Rounded sack behind the body, with its own bounce and visible presents.
+  int16_t sackY = y + 8 + ((pose == 1 || pose == 2) ? 1 : 0);
+  line(x, sackY + 2, x + 2, sackY, CRGB(150, 2, 12));
+  fillBox(x - 1, sackY + 2, 7, 7, CRGB(92, 0, 8));
+  line(x - 1, sackY + 3, x + 4, sackY + 1, CRGB(205, 8, 18));
+  line(x, sackY + 8, x + 5, sackY + 8, coatShadow);
+  fillBox(x + 1, sackY - 1, 2, 3, CRGB(0, 135, 38));
+  pixel(x + 1, sackY - 1, CRGB(255, 185, 20));
+  fillBox(x + 3, sackY, 2, 2, CRGB(25, 80, 230));
+  pixel(x + 4, sackY, CRGB(255, 185, 20));
+
+  // Tapered hat, face in profile and a layered beard rather than a square head.
+  line(x + 8, y + 4, x + 13, y + 1, coatLight);
+  line(x + 9, y + 3, x + 14, y + 3, coat);
+  glowPoint(x + 13, y + 1, fur);
+  line(x + 7, y + 4, x + 14, y + 4, fur);
+  fillBox(x + 9, y + 5, 5, 4, skin);
+  pixel(x + 11, y + 6, CRGB(12, 5, 4));
+  pixel(x + 14, y + 7, CRGB(255, 70, 52));
+  pixel(x + 13, y + 8, CRGB(190, 70, 50));
+  line(x + 8, y + 8, x + 13, y + 9, fur);
+  line(x + 7, y + 9, x + 12, y + 11, fur);
+  line(x + 8, y + 11, x + 11, y + 12, furShade);
+
+  // Shaped coat with darker side panel, white front seam, belt and buckle.
+  fillBox(x + 6, y + 11, 7, 7, coatShadow);
+  line(x + 7, y + 11, x + 12, y + 11, coatLight);
+  fillBox(x + 8, y + 12, 5, 5, coat);
+  line(x + 12, y + 11, x + 12, y + 17, fur);
+  line(x + 6, y + 17, x + 13, y + 17, fur);
+  line(x + 6, y + 14, x + 13, y + 14, CRGB(15, 7, 5));
+  pixel(x + 9, y + 14, CRGB(255, 180, 18));
+  pixel(x + 10, y + 14, CRGB(255, 180, 18));
+
+  // Arms swing opposite the legs; the rear hand keeps hold of the sack.
+  static const int8_t handX[] = {16,15,12,14};
+  static const int8_t handY[] = {13,15,16,12};
+  line(x + 11, y + 12, x + handX[pose], y + handY[pose], coatLight);
+  glowPoint(x + handX[pose], y + handY[pose], fur);
+  line(x + 7, y + 12, x + 4, sackY + 2, coat);
+  pixel(x + 4, sackY + 2, fur);
+
+  // Four distinct poses produce a smoother, more natural walking gait.
+  static const int8_t frontKneeX[] = {13,12,10,9};
+  static const int8_t frontFootX[] = {16,14,10,7};
+  static const int8_t backKneeX[]  = {8,9,11,12};
+  static const int8_t backFootX[]  = {6,8,13,15};
+  line(x + 11, y + 18, x + frontKneeX[pose], y + 20, coat);
+  line(x + frontKneeX[pose], y + 20, x + frontFootX[pose], y + 21, boot);
+  line(x + 8, y + 18, x + backKneeX[pose], y + 20, coatShadow);
+  line(x + backKneeX[pose], y + 20, x + backFootX[pose], y + 21, boot);
+  line(x + frontFootX[pose] - 1, y + 22, x + frontFootX[pose] + 1, y + 22, boot);
+  line(x + backFootX[pose] - 1, y + 22, x + backFootX[pose] + 1, y + 22, boot);
+
+  // Small coat highlights shimmer independently of the gait.
+  if ((tick / 3) & 1U) pixel(x + 8, y + 12, CRGB(255, 60, 45));
+}
+
 void animateSanta(uint32_t tick) {
-  renderArt(SANTA_ART, sizeof(SANTA_ART) / sizeof(SANTA_ART[0]), tick);
-  uint8_t pose = (tick / 4) & 1U;
-  // Animated wave, boot highlights and drifting snow over the detailed sprite.
-  line(24, 13, pose ? 29 : 27, pose ? 8 : 16, CRGB(235, 8, 18));
-  block(pose ? 29 : 27, pose ? 7 : 16, 2, CRGB(220, 225, 215));
-  pixel(pose ? 11 : 14, 23, CRGB(65, 35, 15));
-  pixel(pose ? 22 : 19, 23, CRGB(65, 35, 15));
-  for (uint8_t i = 0; i < 6; ++i)
-    if (((tick / 3 + i) & 3U) == 0) snowflake((i * 9 + 2) % MATRIX_WIDTH, (i * 7 + tick / 5) % 18, CRGB(50, 80, 130));
+  // Cold night backdrop and snowy ground provide contrast for the red suit.
+  for (uint8_t y = 0; y < MATRIX_HEIGHT; ++y)
+    for (uint8_t x = 0; x < MATRIX_WIDTH; ++x)
+      pixel(x, y, CRGB(0, y / 8, 7 + y / 3));
+  line(0, 22, MATRIX_WIDTH - 1, 22, CRGB(120, 165, 200));
+  for (uint8_t x = 0; x < MATRIX_WIDTH; ++x)
+    pixel(x, 23, (x & 1U) ? CRGB(32, 58, 85) : CRGB(70, 105, 135));
+
+  constexpr int16_t santaWidth = 19;
+  uint8_t pose = (tick / 3) % 4;
+  int16_t santaX = -santaWidth +
+                   static_cast<int16_t>((tick / 2) % (MATRIX_WIDTH + santaWidth));
+  int16_t bob = (pose == 1 || pose == 3) ? 1 : 0;
+
+  // Soft moving shadow and footprints sell contact with the ground.
+  line(santaX + 5, 22, santaX + 15, 22, CRGB(20, 32, 45));
+  pixel(santaX + 1, 22, CRGB(42, 65, 88));
+  pixel(santaX - 4, 22, CRGB(35, 55, 78));
+  drawWalkingSanta(santaX, bob, pose, tick);
+
+  // Snow layers cross at different speeds, some behind and some in front.
+  const uint8_t snowX[] = {2,7,12,18,24,29,4,21};
+  for (uint8_t i = 0; i < sizeof(snowX) / sizeof(snowX[0]); ++i) {
+    uint8_t y = (tick / (3 + (i & 1U)) + i * 4) % 20;
+    CRGB flake = (i & 1U) ? CRGB(55, 95, 145) : CRGB(150, 205, 240);
+    if ((i + tick / 7) % 5 == 0) glowPoint(snowX[i], y, flake);
+    else pixel(snowX[i], y, flake);
+  }
 }
 
 void animateSleigh(uint32_t tick) {
