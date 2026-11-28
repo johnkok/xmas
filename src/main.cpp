@@ -302,7 +302,8 @@ void animateGreeting(uint32_t tick) {
   drawText("MERRY", 2, 4, CRGB(55, 0, 3), true);
   drawText("MERRY", 1, 3, CRGB(245, 12, 20), true);
   constexpr int16_t wordWidth = 9 * 6 - 1;
-  int16_t x = MATRIX_WIDTH - static_cast<int16_t>((tick / 2) % (MATRIX_WIDTH + wordWidth));
+  // Move in logical +X so the horizontally mirrored panel scrolls right-to-left.
+  int16_t x = -wordWidth + static_cast<int16_t>((tick / 2) % (MATRIX_WIDTH + wordWidth));
   drawText("CHRISTMAS", x - 1, 15, CRGB(0, 45, 8), true);
   drawText("CHRISTMAS", x + 1, 15, CRGB(0, 45, 8), true);
   drawText("CHRISTMAS", x, 14, CRGB(5, 235, 50), true);
