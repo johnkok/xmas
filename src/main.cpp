@@ -65,6 +65,19 @@ void pixel(int16_t x, int16_t y, const CRGB &color) {
   leds[xy(x, y)] = color;
 }
 
+void addPixel(int16_t x, int16_t y, const CRGB &color) {
+  if (x < 0 || x >= MATRIX_WIDTH || y < 0 || y >= MATRIX_HEIGHT) return;
+  leds[xy(x, y)] += color;
+}
+
+void glowPoint(int16_t x, int16_t y, const CRGB &core) {
+  CRGB halo = core;
+  halo.nscale8(45);
+  addPixel(x - 1, y, halo); addPixel(x + 1, y, halo);
+  addPixel(x, y - 1, halo); addPixel(x, y + 1, halo);
+  addPixel(x, y, core);
+}
+
 void block(int16_t x, int16_t y, uint8_t size, const CRGB &color) {
   for (uint8_t yy = 0; yy < size; ++yy)
     for (uint8_t xx = 0; xx < size; ++xx) pixel(x + xx, y + yy, color);
@@ -260,95 +273,123 @@ void drawFlightReindeer(int16_t x, int16_t y, bool runningPose, bool lead) {
   const CRGB highlight(255, 225, 65);
   const CRGB shadow(105, 38, 3);
 
-  // Tail, body, chest and raised neck with a warm neon outline.
-  line(x - 1, y + 6, x + 1, y + 4, highlight);
-  fillBox(x, y + 4, 6, 4, shadow);
+  // Sculpted body, tail, chest and raised neck with a warm neon outline.
+  line(x - 2, y + 5, x, y + 4, highlight);
+  line(x - 2, y + 5, x - 1, y + 6, gold);
+  fillBox(x, y + 4, 6, 3, shadow);
   line(x, y + 4, x + 5, y + 4, highlight);
-  line(x, y + 7, x + 5, y + 7, gold);
-  fillBox(x + 4, y + 2, 3, 5, gold);
-  fillBox(x + 5, y + 1, 3, 3, shadow);
+  pixel(x, y + 5, gold); pixel(x + 5, y + 5, gold);
+  line(x + 1, y + 7, x + 4, y + 7, gold);
+  fillBox(x + 4, y + 2, 2, 5, gold);
+  pixel(x + 5, y + 3, highlight);
+  fillBox(x + 5, y + 1, 3, 2, shadow);
   line(x + 5, y + 1, x + 7, y + 1, highlight);
-  pixel(x + 7, y + 2, lead ? CRGB(255, 8, 8) : highlight);
-  pixel(x + 6, y + 2, CRGB::White);
+  pixel(x + 7, y + 2, gold);
+  pixel(x + 6, y + 1, CRGB::White);
+  pixel(x + 4, y + 3, lead ? CRGB(220, 8, 18) : CRGB(0, 165, 45));
+  glowPoint(x + 8, y + 2, lead ? CRGB(255, 8, 8) : highlight);
 
-  // Branching antlers and ears.
+  // Branching antlers, ears and face details.
   line(x + 5, y + 1, x + 4, y - 2, gold);
   line(x + 4, y - 1, x + 2, y - 2, highlight);
   line(x + 4, y - 1, x + 5, y - 3, highlight);
   line(x + 6, y + 1, x + 7, y - 2, gold);
   line(x + 7, y - 1, x + 8, y - 2, highlight);
-  pixel(x + 4, y + 1, highlight);
+  line(x + 7, y - 1, x + 6, y - 3, gold);
+  pixel(x + 4, y + 1, highlight); pixel(x + 7, y, gold);
 
-  // Two-frame gallop keeps the legs readable on the small matrix.
+  // Two-frame four-leg gallop keeps the anatomy readable on the matrix.
   if (runningPose) {
     line(x + 1, y + 8, x - 1, y + 11, gold);
-    line(x + 4, y + 8, x + 6, y + 10, highlight);
-    pixel(x - 1, y + 11, shadow); pixel(x + 6, y + 10, shadow);
+    line(x + 2, y + 8, x + 4, y + 10, shadow);
+    line(x + 4, y + 8, x + 7, y + 10, highlight);
+    line(x + 5, y + 8, x + 4, y + 11, gold);
+    pixel(x - 1, y + 11, highlight); pixel(x + 7, y + 10, highlight);
   } else {
-    line(x + 1, y + 8, x + 3, y + 11, highlight);
+    line(x + 1, y + 8, x + 4, y + 10, highlight);
+    line(x + 2, y + 8, x, y + 11, shadow);
     line(x + 4, y + 8, x + 2, y + 11, gold);
-    pixel(x + 3, y + 11, shadow); pixel(x + 2, y + 11, shadow);
+    line(x + 5, y + 8, x + 7, y + 11, shadow);
+    pixel(x + 4, y + 10, highlight); pixel(x + 2, y + 11, highlight);
   }
 }
 
 void animateFlight(uint32_t tick) {
-  fill_solid(leds, LED_COUNT, CRGB(0, 0, 10));
+  // Deep blue vertical gradient gives the neon figures more separation.
+  for (uint8_t y = 0; y < MATRIX_HEIGHT; ++y)
+    for (uint8_t x = 0; x < MATRIX_WIDTH; ++x)
+      pixel(x, y, CRGB(0, y / 5, 8 + y / 2));
 
-  // Blue hanging light curtain and independently twinkling snowflakes.
-  for (uint8_t x = 1; x < MATRIX_WIDTH; x += 4) {
-    uint8_t length = 4 + ((x * 3) % 8);
+  // Blue hanging light curtain with bright animated bulbs at varied depths.
+  for (uint8_t x = 1; x < MATRIX_WIDTH; x += 5) {
+    uint8_t length = 4 + ((x * 3) % 7);
     for (uint8_t y = 0; y < length; ++y) {
-      uint8_t glow = ((tick / 2 + x + y) % 7 == 0) ? 210 : 38;
-      pixel(x, y, CRGB(0, glow / 2, glow));
+      uint8_t glow = ((tick / 2 + x + y) % 6 == 0) ? 180 : 28;
+      addPixel(x, y, CRGB(0, glow / 2, glow));
     }
-    pixel(x, length, CRGB(110, 205, 255));
+    glowPoint(x, length, CRGB(65, 160, 255));
   }
-  const uint8_t starX[] = {3, 14, 22, 29, 8};
-  const uint8_t starY[] = {3, 1, 5, 3, 8};
-  snowflake(starX[(tick / 5) % 5], starY[(tick / 5) % 5], CRGB(125, 205, 255));
+  const uint8_t starX[] = {3, 14, 22, 30, 8, 18};
+  const uint8_t starY[] = {3, 1, 5, 2, 8, 3};
+  uint8_t activeStar = (tick / 5) % 6;
+  snowflake(starX[activeStar], starY[activeStar], CRGB(125, 205, 255));
+  glowPoint(starX[(activeStar + 3) % 6], starY[(activeStar + 3) % 6], CRGB(35, 90, 210));
 
   int16_t bob = ((tick / 6) & 1U) ? 1 : 0;
   bool pose = ((tick / 3) & 1U) != 0;
 
-  // Gift sack behind Santa.
-  fillBox(0, 10 + bob, 5, 5, CRGB(115, 0, 8));
-  line(0, 10 + bob, 4, 9 + bob, CRGB(250, 15, 24));
-  fillBox(1, 8 + bob, 2, 3, CRGB(0, 150, 35));
-  pixel(0, 8 + bob, CRGB(255, 180, 15));
-  pixel(3, 9 + bob, CRGB(35, 220, 60));
+  // Rounded gift sack with visible colored presents and ribbons.
+  line(0, 11 + bob, 2, 9 + bob, CRGB(230, 8, 18));
+  fillBox(0, 11 + bob, 5, 4, CRGB(105, 0, 8));
+  line(0, 11 + bob, 4, 10 + bob, CRGB(245, 20, 28));
+  fillBox(1, 8 + bob, 2, 3, CRGB(0, 135, 35));
+  pixel(1, 8 + bob, CRGB(255, 185, 15));
+  fillBox(3, 9 + bob, 2, 2, CRGB(25, 75, 230));
+  pixel(4, 9 + bob, CRGB(255, 185, 15));
 
-  // Santa: hat, face, beard, coat and waving arm.
-  line(7, 4 + bob, 11, 2 + bob, CRGB(245, 8, 18));
-  pixel(11, 2 + bob, CRGB::White);
-  fillBox(6, 5 + bob, 6, 2, CRGB::White);
-  fillBox(7, 6 + bob, 5, 4, CRGB(255, 120, 70));
-  pixel(8, 7 + bob, CRGB::Black); pixel(11, 7 + bob, CRGB::Black);
-  fillBox(6, 9 + bob, 7, 3, CRGB::White);
-  fillBox(5, 11 + bob, 8, 5, CRGB(220, 5, 15));
+  // Santa: tapered hat, expressive face, layered beard, belt and waving arm.
+  line(7, 5 + bob, 11, 2 + bob, CRGB(245, 8, 18));
+  line(8, 4 + bob, 12, 4 + bob, CRGB(245, 8, 18));
+  glowPoint(11, 2 + bob, CRGB::White);
+  line(6, 5 + bob, 12, 5 + bob, CRGB::White);
+  fillBox(7, 6 + bob, 5, 3, CRGB(255, 120, 70));
+  pixel(8, 7 + bob, CRGB(15, 5, 4)); pixel(11, 7 + bob, CRGB(15, 5, 4));
+  pixel(12, 8 + bob, CRGB(255, 75, 55));
+  line(6, 9 + bob, 12, 9 + bob, CRGB::White);
+  line(7, 10 + bob, 11, 11 + bob, CRGB(170, 190, 210));
+  fillBox(5, 11 + bob, 8, 4, CRGB(205, 4, 14));
+  line(5, 14 + bob, 12, 14 + bob, CRGB(10, 6, 5));
+  pixel(8, 14 + bob, CRGB(255, 185, 20)); pixel(9, 14 + bob, CRGB(255, 185, 20));
   line(11, 12 + bob, pose ? 15 : 14, pose ? 8 + bob : 11 + bob, CRGB(240, 8, 18));
   block(pose ? 15 : 14, pose ? 7 + bob : 10 + bob, 2, CRGB::White);
 
-  // Curved red sleigh with gold trim and runner.
-  fillBox(1, 14 + bob, 14, 4, CRGB(100, 0, 8));
-  line(1, 14 + bob, 14, 17 + bob, CRGB(245, 8, 18));
-  line(14, 17 + bob, 17, 13 + bob, CRGB(255, 45, 18));
+  // Layered curved sleigh: bright rim, shaded body, curled prow and runner.
+  line(0, 14 + bob, 15, 14 + bob, CRGB(255, 175, 20));
+  line(1, 15 + bob, 15, 15 + bob, CRGB(245, 10, 20));
+  line(2, 16 + bob, 14, 17 + bob, CRGB(165, 2, 12));
+  line(3, 17 + bob, 13, 18 + bob, CRGB(85, 0, 7));
+  line(14, 17 + bob, 17, 13 + bob, CRGB(255, 35, 18));
   line(16, 13 + bob, 17, 10 + bob, CRGB(255, 175, 20));
+  pixel(16, 10 + bob, CRGB(255, 225, 65));
   line(2, 18 + bob, 2, 20 + bob, CRGB(255, 175, 20));
   line(13, 18 + bob, 12, 20 + bob, CRGB(255, 175, 20));
   line(1, 20 + bob, 14, 20 + bob, CRGB(255, 205, 35));
   line(14, 20 + bob, 16, 19 + bob, CRGB(255, 205, 35));
-  for (uint8_t x = 3; x < 14; x += 3)
-    pixel(x, 16 + bob, ((tick / 2 + x) & 1U) ? CRGB::White : CRGB(255, 155, 12));
+  for (uint8_t x = 3; x < 14; x += 3) {
+    CRGB trim = ((tick / 2 + x) & 1U) ? CRGB::White : CRGB(255, 135, 10);
+    glowPoint(x, 16 + bob, trim);
+  }
 
-  // Two reindeer, pulsing reins and alternating gallop phases.
+  // Two reindeer, twin pulsing reins and alternating gallop phases.
   line(16, 13 + bob, 20, 12 + bob, (tick & 1U) ? CRGB(255, 210, 45) : CRGB(150, 75, 5));
-  line(16, 14 + bob, 27, 12 + bob, CRGB(255, 155, 12));
+  line(16, 14 + bob, 27, 11 + bob, CRGB(255, 155, 12));
   drawFlightReindeer(17, 8 + bob, pose, false);
   drawFlightReindeer(24, 7 + bob, !pose, true);
 
-  // Foreground snow crosses the scene at a different speed.
-  pixel((tick / 2 + 5) % MATRIX_WIDTH, 12, CRGB(130, 200, 255));
+  // Three parallax snow layers cross the scene at different speeds.
+  glowPoint((tick / 2 + 5) % MATRIX_WIDTH, 12, CRGB(90, 165, 255));
   pixel((tick / 3 + 19) % MATRIX_WIDTH, 18, CRGB(80, 145, 230));
+  pixel((tick + 27) % MATRIX_WIDTH, 6, CRGB(175, 220, 255));
 }
 
 const uint8_t *glyph(char value) {
