@@ -274,9 +274,7 @@ const uint8_t *glyph(char value) {
 }
 
 void drawText(const char *text, int16_t x, int16_t y, const CRGB &color,
-              bool rotate180 = false) {
-  uint8_t length = strlen(text);
-  int16_t wordWidth = static_cast<int16_t>(length) * 6 - 1;
+              bool flipVertical = false) {
   for (uint8_t letter = 0; text[letter]; ++letter) {
     const uint8_t *rows = glyph(text[letter]);
     for (uint8_t row = 0; row < 7; ++row)
@@ -284,8 +282,9 @@ void drawText(const char *text, int16_t x, int16_t y, const CRGB &color,
         if (rows[row] & (0x10 >> col)) {
           int16_t localX = letter * 6 + col;
           int16_t localY = row;
-          if (rotate180) {
-            localX = wordWidth - 1 - localX;
+          if (flipVertical) {
+            // Correct the panel's vertical text orientation without mirroring
+            // glyphs horizontally or reversing the word.
             localY = 6 - localY;
           }
           pixel(x + localX, y + localY, color);
