@@ -273,8 +273,7 @@ const uint8_t *glyph(char value) {
   }
 }
 
-void drawText(const char *text, int16_t x, int16_t y, const CRGB &color,
-              bool flipVertical = false) {
+void drawText(const char *text, int16_t x, int16_t y, const CRGB &color) {
   for (uint8_t letter = 0; text[letter]; ++letter) {
     const uint8_t *rows = glyph(text[letter]);
     for (uint8_t row = 0; row < 7; ++row)
@@ -282,11 +281,6 @@ void drawText(const char *text, int16_t x, int16_t y, const CRGB &color,
         if (rows[row] & (0x10 >> col)) {
           int16_t localX = letter * 6 + col;
           int16_t localY = row;
-          if (flipVertical) {
-            // Correct the panel's vertical text orientation without mirroring
-            // glyphs horizontally or reversing the word.
-            localY = 6 - localY;
-          }
           pixel(x + localX, y + localY, color);
         }
   }
@@ -302,14 +296,14 @@ void animateGreeting(uint32_t tick) {
     pixel(x, 0, bulb); pixel(MATRIX_WIDTH - 1 - x, MATRIX_HEIGHT - 1, bulb);
   }
   // Dim offset layers create a neon halo around the crisp letter cores.
-  drawText("MERRY", 0, 4, CRGB(55, 0, 3), true);
-  drawText("MERRY", 2, 4, CRGB(55, 0, 3), true);
-  drawText("MERRY", 1, 3, CRGB(245, 12, 20), true);
+  drawText("MERRY", 0, 4, CRGB(55, 0, 3));
+  drawText("MERRY", 2, 4, CRGB(55, 0, 3));
+  drawText("MERRY", 1, 3, CRGB(245, 12, 20));
   constexpr int16_t wordWidth = 9 * 6 - 1;
   int16_t x = MATRIX_WIDTH - static_cast<int16_t>((tick / 2) % (MATRIX_WIDTH + wordWidth));
-  drawText("CHRISTMAS", x - 1, 15, CRGB(0, 45, 8), true);
-  drawText("CHRISTMAS", x + 1, 15, CRGB(0, 45, 8), true);
-  drawText("CHRISTMAS", x, 14, CRGB(5, 235, 50), true);
+  drawText("CHRISTMAS", x - 1, 15, CRGB(0, 45, 8));
+  drawText("CHRISTMAS", x + 1, 15, CRGB(0, 45, 8));
+  drawText("CHRISTMAS", x, 14, CRGB(5, 235, 50));
   // Santa hat, holly leaves and animated neon sparkle.
   line(1, 3, 5, 1, CRGB::Red); line(2, 3, 7, 3, CRGB::Red);
   fillBox(1, 3, 7, 1, CRGB::White); pixel(5, 1, CRGB::White);
